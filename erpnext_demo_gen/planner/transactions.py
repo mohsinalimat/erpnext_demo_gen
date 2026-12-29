@@ -44,6 +44,7 @@ STAGE = {
 	"customer_payment": 100,
 	"sales_return": 110,
 	"refund": 120,
+	"bank_transfer_final": 130,  # close the final partial week after the day's receipts
 }
 BANK_FLOOR = 100_000  # default lowest planned bank balance, and the loan step (pack: banking.cash_floor)
 LOST_QUOTATION_SHARE = 0.25
@@ -673,12 +674,38 @@ def plan_bank_transfers(ctx, tl: Timeline):
 							# depends on them: if one failed, the transfer waits for a resume
 							"receipts": [ref(k) for k in receipts],
 							"reference": reference,
+							"amount": round(balance, 2),
 							"clearance_date": when if when <= reconciled else None,
 						},
 					)
 				)
 				balance, receipts = 0.0, []
 			when += timedelta(days=7)
+		while i < len(flows):
+			_, _, delta, key, builder = flows[i]
+			balance += delta
+			if builder == "receive_payment":
+				receipts.append(key)
+			i += 1
+		if balance > 1 and receipts:
+			reference = ctx.locale.sweep_reference(rng, source, ctx.end_date, banking)
+			tl.add(
+				Event(
+					ctx.end_date,
+					"bank_transfer_final",
+					tl.next_key("XFER"),
+					"Payment Entry",
+					"bank_transfer",
+					{
+						"source": source,
+						"receipts": [ref(k) for k in receipts],
+						"reference": reference,
+						"amount": round(balance, 2),
+						"clearance_date": ctx.end_date if ctx.end_date <= reconciled else None,
+						"final": True,
+					},
+				)
+			)
 
 
 def plan_customer_payment(ctx, tl, rng, si_key, si_date, amount, days):

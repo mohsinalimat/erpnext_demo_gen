@@ -205,6 +205,34 @@ class TestReorderFit(UnitTestCase):
 
 
 class TestPaymentMethods(UnitTestCase):
+	def test_final_partial_week_sweeps_same_day_receipts(self):
+		from erpnext_demo_gen.planner import PlanContext
+		from erpnext_demo_gen.planner.transactions import Event, Timeline, plan_bank_transfers
+
+		pack = load_pack("furniture_store")
+		end = dt.date(2026, 12, 26)
+		ctx = PlanContext(pack, "small", 1, "Tamil Nadu", end - dt.timedelta(days=90), end)
+		tl = Timeline()
+		tl.add(
+			Event(
+				end,
+				"customer_payment",
+				"T:PE:000001",
+				"Payment Entry",
+				"receive_payment",
+				{"account": "cash"},
+				amount=1178,
+			)
+		)
+
+		plan_bank_transfers(ctx, tl)
+
+		transfers = [e for e in tl.events if e.builder == "bank_transfer"]
+		self.assertEqual(len(transfers), 1)
+		self.assertEqual(transfers[0].stage, "bank_transfer_final")
+		self.assertEqual(transfers[0].date, end)
+		self.assertEqual(transfers[0].params["amount"], 1178)
+
 	def test_modes_references_and_clearance(self):
 		from erpnext_demo_gen.planner.transactions import reconciled_until
 
@@ -225,8 +253,11 @@ class TestPaymentMethods(UnitTestCase):
 			self.assertEqual(p["account"], expected, p)
 		transfers = [d.params for d in docs if d.builder == "bank_transfer"]
 		self.assertEqual({t["source"] for t in transfers}, {"collection", "cash"})
-		sweep_days = {d.posting_date.weekday() for d in docs if d.builder == "bank_transfer"}
-		self.assertEqual(sweep_days, {banking["sweep_weekday"]})
+		self.assertTrue(all(t["amount"] > 1 for t in transfers))
+		weekly = [d for d in docs if d.builder == "bank_transfer" and not d.params.get("final")]
+		self.assertTrue(all(d.posting_date.weekday() == banking["sweep_weekday"] for d in weekly))
+		final = [d for d in docs if d.builder == "bank_transfer" and d.params.get("final")]
+		self.assertTrue(all(d.posting_date == dt.date(2026, 11, 8) for d in final))
 		reconciled = reconciled_until(dt.date(2026, 11, 8))
 		for p in payments:
 			if p["mode"] == "Cash":

@@ -564,7 +564,11 @@ def bank_transfer(p, w, pd):
 
 	source = w.accounts["collection"]["ledger"] if p.source == "collection" else w.cash_account
 	target = w.accounts["main"]["ledger"]
-	amount = get_balance_on(account=source, date=pd.posting_date, company=w.company) or 0
+	# Use the exact balance computed in the pure plan. A live date-only balance
+	# also includes same-day entries that post later than this transfer.
+	amount = p.get("amount")
+	if amount is None:
+		amount = get_balance_on(account=source, date=pd.posting_date, company=w.company) or 0
 	if amount <= 0:
 		frappe.throw(f"Nothing to transfer from {source} on {pd.posting_date} (balance {amount})")
 	doc = frappe.get_doc(
